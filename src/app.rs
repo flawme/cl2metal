@@ -675,8 +675,7 @@ mod tests;
 #[cfg(test)]
 mod ssh_tests;
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, cli: Cli) -> Self {
-        let config = Config::load();
+    pub fn new(cc: &eframe::CreationContext<'_>, cli: Cli, config: Config) -> Self {
         // A fresh install has no config yet: that launch gets the tip that
         // teaches the wallpaper drag. Every launch after it gets a random
         // one, so the hints rotate.

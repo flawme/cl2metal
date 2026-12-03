@@ -8,7 +8,7 @@ env:
   CARGO_TERM_COLOR: always
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Linux builds inside an old-baseline container so the binary's glibc
@@ -44,7 +44,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release
+        run: cargo build --locked --release
 
       - name: Package
         run: |
@@ -52,10 +52,14 @@ jobs:
           tar -czf "$archive" -C target/release cl2metal
           sha256sum "$archive" > "$archive.sha256"
 
-      - name: Upload to the release
-        uses: softprops/action-gh-release@v2
+      - name: Stage Linux package
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: package-x86_64-unknown-linux-gnu
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          path: |
             cl2metal-x86_64-unknown-linux-gnu.tar.gz
             cl2metal-x86_64-unknown-linux-gnu.tar.gz.sha256
 
@@ -100,7 +104,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Package (unix)
         if: runner.os != 'Windows'
@@ -116,9 +120,41 @@ jobs:
           $hash = (Get-FileHash ${{ matrix.archive }} -Algorithm SHA256).Hash.ToLower()
           "$hash  ${{ matrix.archive }}" | Out-File -Encoding ascii ${{ matrix.archive }}.sha256
 
-      - name: Upload to the release
-        uses: softprops/action-gh-release@v2
+      - name: Stage platform package
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: package-${{ matrix.target }}
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          path: |
             ${{ matrix.archive }}
             ${{ matrix.archive }}.sha256
+
+  publish:
+    name: Publish complete release
+    needs: [linux, others]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+
+      - name: Verify platform checksums
+        working-directory: packages
+        run: |
+          sha256sum --strict --check \
+            cl2metal-x86_64-unknown-linux-gnu.tar.gz.sha256 \
+            cl2metal-aarch64-apple-darwin.tar.gz.sha256 \
+            cl2metal-x86_64-apple-darwin.tar.gz.sha256 \
+            cl2metal-x86_64-pc-windows-msvc.zip.sha256
+
+      - name: Publish release and assets
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: packages/*

@@ -180,14 +180,19 @@ pub fn bind(endpoint: &Endpoint) -> io::Result<Listener> {
                     }
                 }
             }
-            let listener =
-                crate::term::runtime().block_on(async { tokio::net::UnixListener::bind(path) })?;
+            let listener = {
+                let _runtime = crate::term::runtime().enter();
+                tokio::net::UnixListener::bind(path)?
+            };
             use std::os::unix::fs::PermissionsExt as _;
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             Ok(Listener::Unix(listener))
         }
         #[cfg(windows)]
         Endpoint::Windows(name) => {
+            // eframe calls bind from a synchronous thread. Tokio registers the
+            // pipe with its I/O reactor as part of create(), before accept().
+            let _runtime = crate::term::runtime().enter();
             let server = tokio::net::windows::named_pipe::ServerOptions::new()
                 .first_pipe_instance(true)
                 .create(name)?;
@@ -496,6 +501,30 @@ fn windows_process_name(pid: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn bind_accepts_pipe_connections_from_sync_startup() {
+        let name = format!(r"\\.\pipe\cl2metal-transport-test-{}", std::process::id());
+        let listener = bind(&Endpoint::Windows(name.clone())).expect("bind outside Tokio");
+        crate::term::runtime().block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            use tokio::net::windows::named_pipe::ClientOptions;
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                for byte in [1, 2] {
+                    let mut client = ClientOptions::new().open(&name)?;
+                    let (mut stream, _) = listener.accept().await?;
+                    client.write_u8(byte).await?;
+                    assert_eq!(stream.read_u8().await?, byte);
+                }
+                io::Result::Ok(())
+            })
+            .await
+            .expect("pipe round trip timed out")
+            .expect("pipe round trip failed");
+        });
+    }
 
     #[test]
     fn endpoints_always_include_the_conventional_runtime_path() {

@@ -109,7 +109,7 @@ pub enum SshRequest {
 /// Messages sent from a session backend to the UI thread.
 pub enum SessionMsg {
     /// Terminal output bytes.
-    Data(Vec<u8>),
+    Data(bytes::Bytes),
     /// Window title set by the application.
     Title(String),
     /// BEL.
@@ -391,8 +391,18 @@ impl TermCore {
     /// Those sequences are terminal metadata, not content: they are stripped
     /// from the stream and recorded instead of being drawn.
     pub fn feed(&mut self, bytes: &[u8]) {
-        let mut data = std::mem::take(&mut self.pending);
-        data.extend_from_slice(bytes);
+        // Process intact reads in place. Only an escape sequence that spans
+        // reads needs an owned buffer to join the two fragments.
+        if self.pending.is_empty() {
+            self.feed_chunk(bytes);
+        } else {
+            let mut joined = std::mem::take(&mut self.pending);
+            joined.extend_from_slice(bytes);
+            self.feed_chunk(&joined);
+        }
+    }
+
+    fn feed_chunk(&mut self, data: &[u8]) {
         let mut start = 0;
         let mut i = 0;
         while i < data.len() {

@@ -54,18 +54,9 @@ fn main() -> eframe::Result<()> {
     log::info!("=== cl2metal starting ===");
     log::info!("log file: {}", log_path.display());
     log::info!(
-        "pid={} args={:?} cwd={:?}",
+        "pid={} cwd={:?}",
         std::process::id(),
-        std::env::args().collect::<Vec<_>>(),
         std::env::current_dir()
-    );
-    log::info!(
-        "env: SHELL={:?} TERM={:?} DISPLAY={:?} WAYLAND_DISPLAY={:?} XDG_SESSION_TYPE={:?}",
-        std::env::var("SHELL").ok(),
-        std::env::var("TERM").ok(),
-        std::env::var("DISPLAY").ok(),
-        std::env::var("WAYLAND_DISPLAY").ok(),
-        std::env::var("XDG_SESSION_TYPE").ok()
     );
 
     // `--install-desktop`: write the menu entry and icon, then exit.
@@ -93,10 +84,10 @@ fn main() -> eframe::Result<()> {
 
     let cli = Cli::parse();
     log::info!(
-        "cli: profile={:?} host={:?} exec={:?}",
-        cli.profile,
-        cli.host,
-        cli.exec
+        "cli: profile={} host={} exec={}",
+        cli.profile.is_some(),
+        cli.host.is_some(),
+        cli.exec.is_some()
     );
     let config = config::Config::load();
     log::info!(
@@ -134,7 +125,7 @@ fn main() -> eframe::Result<()> {
     let result = eframe::run_native(
         "cl2metal",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, cli)))),
+        Box::new(move |cc| Ok(Box::new(App::new(cc, cli, config)))),
     );
     match &result {
         Ok(()) => log::info!("=== cl2metal exited normally ==="),

@@ -224,9 +224,10 @@ impl russh::client::Handler for Client {
         reply.accept().await;
         tokio::spawn(async move {
             match tokio::net::TcpStream::connect((host.as_str(), port)).await {
-                Ok(mut socket) => {
-                    let mut stream = channel.into_stream();
-                    let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+                Ok(socket) => {
+                    if let Err(e) = relay_forward(socket, channel).await {
+                        log::debug!("remote forward {host}:{port}: {e}");
+                    }
                 }
                 Err(e) => log::warn!("remote forward {host}:{port}: {e}"),
             }
@@ -476,6 +477,20 @@ async fn connect_via_jump(
     Ok((jump_handle, handle))
 }
 
+/// Relay in both directions, preserving TCP half-closes. Match the copy
+/// buffers to the default SSH packet size so a bulk stream can fill packets.
+async fn relay_forward(
+    mut socket: tokio::net::TcpStream,
+    channel: russh::Channel<russh::client::Msg>,
+) -> std::io::Result<()> {
+    const BUFFER_SIZE: usize = 32 * 1024;
+    let _ = socket.set_nodelay(true);
+    let mut stream = channel.into_stream();
+    tokio::io::copy_bidirectional_with_sizes(&mut socket, &mut stream, BUFFER_SIZE, BUFFER_SIZE)
+        .await?;
+    Ok(())
+}
+
 /// Accept local connections and tunnel each one to the remote side.
 async fn run_forward(
     handle: Arc<russh::client::Handle<Client>>,
@@ -485,7 +500,7 @@ async fn run_forward(
         .await
         .map_err(|e| anyhow::anyhow!("bind {}:{}: {e}", forward.bind, forward.port))?;
     loop {
-        let (mut socket, peer) = listener.accept().await?;
+        let (socket, peer) = listener.accept().await?;
         let handle = handle.clone();
         let host = forward.host.clone();
         let port = forward.host_port as u32;
@@ -495,8 +510,9 @@ async fn run_forward(
                 .await
             {
                 Ok(channel) => {
-                    let mut stream = channel.into_stream();
-                    let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+                    if let Err(e) = relay_forward(socket, channel).await {
+                        log::debug!("local forward {peer}: {e}");
+                    }
                 }
                 Err(e) => log::warn!("forward open failed: {e}"),
             }
@@ -587,8 +603,7 @@ async fn socks_serve(
         Ok(channel) => {
             // Success: bind address 0.0.0.0, port 0.
             socket.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-            let mut stream = channel.into_stream();
-            let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+            relay_forward(socket, channel).await?;
             Ok(())
         }
         Err(e) => {
@@ -885,13 +900,9 @@ async fn session(
             }
             msg = channel.wait() => {
                 match msg {
-                    Some(russh::ChannelMsg::Data { data }) => {
-                        if msg_tx.send(SessionMsg::Data(data.to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                    Some(russh::ChannelMsg::ExtendedData { data, .. }) => {
-                        if msg_tx.send(SessionMsg::Data(data.to_vec())).is_err() {
+                    Some(russh::ChannelMsg::Data { data }
+                        | russh::ChannelMsg::ExtendedData { data, .. }) => {
+                        if msg_tx.send(SessionMsg::Data(data)).is_err() {
                             break;
                         }
                     }

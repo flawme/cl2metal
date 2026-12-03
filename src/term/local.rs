@@ -113,7 +113,9 @@ pub fn spawn(
         }
     }
 
-    log::info!("spawning shell: {cmd:?}");
+    // CommandBuilder's Debug includes the inherited environment and the full
+    // command line. Both can contain credentials.
+    log::info!("spawning local shell {program:?} (exec={})", exec.is_some());
     let child = pair.slave.spawn_command(cmd)?;
     // The shell's pid, so the editor's tree can follow its working directory.
     let shell_pid = child.process_id();
@@ -175,7 +177,10 @@ fn start_tasks(
                 }) {
                     Ok(Ok(0)) | Ok(Err(_)) => break,
                     Ok(Ok(n)) => {
-                        if msg_tx.send(SessionMsg::Data(buf[..n].to_vec())).is_err() {
+                        if msg_tx
+                            .send(SessionMsg::Data(bytes::Bytes::copy_from_slice(&buf[..n])))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -305,7 +310,10 @@ fn start_threads(
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if msg_tx.send(SessionMsg::Data(buf[..n].to_vec())).is_err() {
+                        if msg_tx
+                            .send(SessionMsg::Data(bytes::Bytes::copy_from_slice(&buf[..n])))
+                            .is_err()
+                        {
                             break;
                         }
                     }
