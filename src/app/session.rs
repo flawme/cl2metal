@@ -169,9 +169,9 @@ impl App {
         // back to the launch directory.
         let cwd = self.active_local_cwd();
         log::info!(
-            "spawn_local: shell={:?} exec={:?} cwd={:?} grid={cols}x{rows}",
+            "spawn_local: shell={:?} exec={} cwd={:?} grid={cols}x{rows}",
             self.config.shell,
-            exec,
+            exec.is_some(),
             cwd
         );
         match self.new_local_pane(cols, rows, exec.as_deref(), cwd) {
